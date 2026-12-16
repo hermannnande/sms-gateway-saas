@@ -1,0 +1,4 @@
+{
+  "projectRef": "gamumybcoxxanhjakpde",
+  "migrations": ["20261216000000_campaign_sim_rotation.sql"]
+}

@@ -805,11 +805,22 @@ class _SmsGatewayTaskHandler extends TaskHandler {
         // A newly queued API SMS preempts even a batch already held locally.
         // This check stays OUTSIDE the native send/error reporting block: a
         // deferral or network failure has not attempted an SMS.
+        var missingSim = false;
         final dispatchAllowed = await DispatchPermission.check(
+          activeSlots: sims.map((s) => s.simSlotIndex).toSet(),
           deviceToken: token,
           messageId: msg.id,
           post: (body) => _postJson(_proxyUri('/api/mobile/dispatch-check'), body),
           onDeferred: (reason) async {
+            if (reason == 'missing_sim') {
+              missingSim = true;
+              await FlutterForegroundTask.updateService(
+                notificationTitle: 'SMSenvoie',
+                notificationText: '$campaignLabel • Activez les deux SIM pour reprendre',
+                notificationButtons: _activeButtons(),
+              );
+              return;
+            }
             reclaimRequired = true;
             if (reason == 'api_priority') {
               await FlutterForegroundTask.updateService(
@@ -820,6 +831,7 @@ class _SmsGatewayTaskHandler extends TaskHandler {
             }
           },
         );
+        if (missingSim) return; // Recheck the SIMs on the next tick, without charging a retry.
         if (!dispatchAllowed || !await _canSendMessage(token)) break;
 
         // Compromis turbo : la notification AVANT l'envoi est supprimée.

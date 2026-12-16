@@ -1,5 +1,7 @@
 'use client'
 
+import { simLabel } from '@/lib/campaign-sim'
+
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { SearchInput } from '@/components/ui/search-input'
@@ -14,6 +16,7 @@ type Campaign = {
   sent_count?: number
   delivered_count?: number
   sim_slot_index?: number | null
+  sim_batch_size?: number | null
   device_id?: string | null
   devices?: { name: string } | null
   priority?: number
@@ -229,12 +232,7 @@ export function CampaignsList({
                     <span className="flex items-center gap-1.5">
                       <span>📲</span>
                       <span>
-                        {campaign.sim_slot_index === null ||
-                        campaign.sim_slot_index === undefined
-                          ? 'SIM Auto'
-                          : campaign.sim_slot_index === 0
-                          ? 'SIM 1'
-                          : 'SIM 2'}
+                        {simLabel(campaign)}
                       </span>
                     </span>
                     {(campaign.priority ?? 0) > 0 && (

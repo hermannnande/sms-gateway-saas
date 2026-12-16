@@ -1,5 +1,6 @@
 'use client'
 
+import { simLabel, simSplit, validSimPlan } from '@/lib/campaign-sim'
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
@@ -100,6 +101,8 @@ export function NewCampaignForm({
   const [extraMessages, setExtraMessages] = useState<string[]>([])
   const [contactInputMode, setContactInputMode] = useState<ContactInputMode>('manual')
   const [manualContacts, setManualContacts] = useState('')
+  const [rotateSim, setRotateSim] = useState(false)
+  const [simSize, setSimSize] = useState('10')
   const [simSlotIndex, setSimSlotIndex] = useState<number | null>(null)
   const [deviceId, setDeviceId] = useState<string>('')
   const [priority, setPriority] = useState<number>(0)
@@ -271,7 +274,16 @@ export function NewCampaignForm({
     devices.length === 1 ||
     (devices.length >= 2 && deviceId.trim() !== '')
 
+  const batchSize = rotateSim ? Number(simSize) : null
+  const simReady = validSimPlan(simSlotIndex, batchSize)
+  const simSummary = simReady
+    ? simLabel({ sim_slot_index: simSlotIndex, sim_batch_size: batchSize })
+    : 'Seuil à corriger'
+  const split = simReady && batchSize && simSlotIndex !== null
+    ? simSplit(totalContactsToSend, simSlotIndex, batchSize) : null
+
   const canSubmit =
+    simReady &&
     devices.length > 0 &&
     canSubmitDevice &&
     totalContactsToSend > 0 &&
@@ -280,7 +292,7 @@ export function NewCampaignForm({
   async function handleSubmit(e: React.FormEvent) {
     let draftCampaignId: string | null = null
     e.preventDefault()
-    if (createdCampaignId || loading) return
+    if (createdCampaignId || loading || !simReady) return
     setLoading(true)
     setError(null)
     setCreatedCampaignId(null)
@@ -401,6 +413,7 @@ export function NewCampaignForm({
           template_id: templateId || null,
           device_id: resolvedDeviceId,
           sim_slot_index: simSlotIndex,
+          sim_batch_size: batchSize,
           priority,
           status: 'draft',
           created_by: userData.user.id,
@@ -444,9 +457,9 @@ export function NewCampaignForm({
         }
       })
 
-      const batchSize = 500
-      for (let i = 0; i < messages.length; i += batchSize) {
-        const batch = messages.slice(i, i + batchSize)
+      const insertBatchSize = 500
+      for (let i = 0; i < messages.length; i += insertBatchSize) {
+        const batch = messages.slice(i, i + insertBatchSize)
         const { error: messagesError } = await supabase
           .from('messages')
           .insert(batch)
@@ -730,28 +743,64 @@ export function NewCampaignForm({
           )}
         </div>
 
-        {/* SIM */}
-        <div>
-          <label htmlFor="sim-slot" className="block text-sm font-semibold mb-2 text-foreground">
-            📲 SIM utilisée pour l’envoi (optionnel)
-          </label>
+        <fieldset disabled={loading} className="space-y-3">
+          <legend className="text-sm font-semibold">Cartes SIM pour cette campagne</legend>
           <select
-            id="sim-slot"
-            value={simSlotIndex === null ? '' : String(simSlotIndex)}
-            onChange={(e) => {
-              const v = e.target.value
-              setSimSlotIndex(v === '' ? null : Number(v))
+            aria-label="Mode d’envoi SIM"
+            value={rotateSim ? 'dual' : simSlotIndex ?? ''}
+            onChange={e => {
+              const value = e.target.value
+              setRotateSim(value === 'dual')
+              setSimSlotIndex(value === 'dual' ? simSlotIndex ?? 0 : value === '' ? null : Number(value))
             }}
-            className="w-full px-4 py-2.5 border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary bg-background transition"
+            className="w-full px-4 py-2.5 border border-border rounded-lg bg-background"
           >
-            <option value="">Auto (SIM par défaut du téléphone)</option>
-            <option value="0">SIM 1</option>
-            <option value="1">SIM 2</option>
+            <option value="">Automatique · SIM par défaut du téléphone</option>
+            <option value="0">SIM 1 uniquement</option>
+            <option value="1">SIM 2 uniquement</option>
+            <option value="dual">Deux SIM en alternance</option>
           </select>
-          <p className="text-xs text-muted-foreground mt-1">
-            Le téléphone enverra automatiquement via la SIM choisie pour cette campagne (sans action dans l’app).
-          </p>
-        </div>
+          {rotateSim && (
+            <div className="rounded-xl border border-border p-4 space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="text-sm font-medium">Commencer par
+                  <select className="mt-1 w-full rounded-lg border border-border bg-background p-2.5"
+                    value={simSlotIndex ?? 0} onChange={e => setSimSlotIndex(Number(e.target.value))}>
+                    <option value="0">SIM 1</option>
+                    <option value="1">SIM 2</option>
+                  </select>
+                </label>
+                <label className="text-sm font-medium">Messages avant permutation
+                  <input required type="number" min={1} max={1000000} step={1}
+                    value={simSize} onChange={e => setSimSize(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-border bg-background p-2.5" />
+                </label>
+              </div>
+              {!simReady ? (
+                <p role="alert" className="text-sm text-red-600">Saisissez un entier de 1 à 1 000 000.</p>
+              ) : (
+                <div aria-live="polite" className="space-y-2 text-sm">
+                  <p>{simSummary}</p>
+                  {split && totalContactsToSend > 0 && <>
+                    <div className="h-2 flex rounded-full overflow-hidden" aria-hidden="true">
+                      <div className="bg-blue-600" style={{width: `${split[0] * 100 / totalContactsToSend}%`}} />
+                      <div className="bg-teal-500 flex-1" />
+                    </div>
+                    <div className="flex justify-between gap-2 flex-wrap font-medium">
+                      <span>SIM 1 · {split[0]} SMS</span>
+                      <span>SIM 2 · {split[1]} SMS</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">Estimation avant exclusion des numéros STOP.</p>
+                  </>}
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">
+                Vérifiez que les deux SIM sont actives sur le téléphone choisi. Seuls les messages envoyés
+                comptent, une fois par destinataire, même pour un SMS en plusieurs parties.
+              </p>
+            </div>
+          )}
+        </fieldset>
 
         {/* Priorité */}
         <div>
@@ -956,7 +1005,7 @@ export function NewCampaignForm({
                 Cette campagne enverra <span className="font-bold">{totalContactsToSend} SMS</span> {totalContactsToSend > 1 ? 'aux contacts' : 'au contact'} sélectionné{totalContactsToSend > 1 ? 's' : ''}
               </p>
               <p className="text-xs text-blue-700 mt-1">
-                SIM: <span className="font-semibold">{simSlotIndex === null ? 'Auto' : simSlotIndex === 0 ? 'SIM 1' : 'SIM 2'}</span>
+                SIM: <span className="font-semibold">{simSummary}</span>
                 {' • '}
                 Priorité: <span className="font-semibold">{priority === 2 ? '🔴 Urgente' : priority === 1 ? '🟡 Haute' : '🟢 Normale'}</span>
               </p>

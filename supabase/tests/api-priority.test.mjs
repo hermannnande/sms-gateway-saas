@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const { PGlite } = await import(process.env.PGLITE_MODULE || '@electric-sql/pglite');
 const migration = await readFile(new URL('../migrations/20261014120000_api_sms_priority.sql', import.meta.url), 'utf8');
+const rotation = await readFile(new URL('../migrations/20261216000000_campaign_sim_rotation.sql', import.meta.url), 'utf8');
 const reports = await readFile(new URL('../migrations/20260913000000_atomic_message_status.sql', import.meta.url), 'utf8');
 const finalize = await readFile(new URL('../migrations/20260511000001_finalize_campaign_function.sql', import.meta.url), 'utf8');
 const id = n => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
@@ -12,6 +13,8 @@ async function setup() {
   await db.exec(`
     CREATE ROLE service_role; CREATE ROLE authenticated; CREATE ROLE anon;
     CREATE TABLE devices (id UUID PRIMARY KEY, org_id UUID, last_seen_at TIMESTAMPTZ, status TEXT);
+    CREATE TABLE api_keys (id UUID PRIMARY KEY);
+    INSERT INTO api_keys VALUES ('${id(99)}'), ('${id(98)}');
     CREATE TABLE campaigns (id UUID PRIMARY KEY, org_id UUID, name TEXT DEFAULT 'Test',
       status TEXT DEFAULT 'running', api_key_id UUID, device_id UUID, sim_slot_index INT,
       priority INT DEFAULT 0, created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ,
@@ -27,6 +30,8 @@ async function setup() {
   await db.exec(reports);
   await db.exec(migration);
   await db.exec(migration);
+  await db.exec(rotation);
+  await db.exec(rotation);
   const campaign = async (n, { api = false, device = null, priority = 0, status = 'running', org = 1, slot = null } = {}) => {
     await db.query('INSERT INTO campaigns(id,org_id,api_key_id,device_id,priority,status,sim_slot_index) VALUES($1,$2,$3,$4,$5,$6,$7)',
       [id(n), id(org), api ? id(99) : null, device ? id(device) : null, priority, status, slot]);
@@ -136,4 +141,100 @@ test('API priority beats any manual priority while preserving API priorities and
       assert.deepEqual(rights,{anon:false,client:false,server:true});
     }
   } finally { await h.db.close(); }
+});
+
+test('SIM rotation counts confirmed sends across failures, STOP, API priority and restart', async () => {
+  const h = await setup();
+  try {
+    await h.campaign(10, { device: 2, slot: 1 });
+    await h.db.query('UPDATE campaigns SET sim_batch_size=3');
+    for (let i=11; i<=20; i++) await h.message(i,10);
+    await h.message(9,10,{phone:'+33111111111'});
+    await h.db.query("INSERT INTO optouts VALUES ($1,'+33111111111')",[id(1)]);
+    const slots = async () => (await h.claim()).map(m=>m.sim_subscription_id);
+    assert.deepEqual(await h.claim(3),[]);
+    assert.deepEqual(await slots(),['slot:1','slot:1','slot:1']);
+    assert.equal((await h.check(11)).requires_dual_sim,true);
+    assert.deepEqual(await slots(),[], 'no second reservation during the block');
+    await h.report(11);
+    await h.report(11);
+    await h.report(12,'failed');
+    await h.campaign(30,{api:true, device:2, slot:0});
+    await h.message(31,30);
+    assert.equal((await h.check(13)).reason,'api_priority');
+    await h.requeue();
+    assert.deepEqual(await slots(),['slot:0']);
+    await h.report(31);
+    assert.deepEqual(await slots(),['slot:1','slot:1']);
+    await h.report(12); await h.report(13);
+    assert.deepEqual(await slots(),['slot:0','slot:0','slot:0']);
+    await h.report(14);
+    await h.db.query("UPDATE campaigns SET status='paused' WHERE id=$1",[id(10)]);
+    await h.requeue();
+    assert.deepEqual(await slots(),[]);
+    await h.db.query("UPDATE campaigns SET status='running' WHERE id=$1",[id(10)]);
+    assert.deepEqual(await slots(),['slot:0','slot:0']);
+    await h.report(15); await h.report(16);
+    assert.deepEqual(await slots(),['slot:1','slot:1','slot:1']);
+    for(const i of [17,18,19]) await h.report(i);
+    assert.deepEqual(await slots(),['slot:0']);
+    assert.equal((await h.report(20)).campaign.sent_count,10);
+  } finally { await h.db.close(); }
+});
+
+test('SIM rotation enforces valid settings, one-message blocks and independent campaigns', async () => {
+  const h = await setup();
+  try {
+    await h.campaign(10,{device:2});
+    const set = (slot, size) => h.db.query('UPDATE campaigns SET sim_slot_index=$1,sim_batch_size=$2 WHERE id=$3',[slot,size,id(10)]);
+    for(const [slot,size] of [[null,1],[2,1],[0,0],[1,-1],[0,1000001]]) await assert.rejects(set(slot,size));
+    await set(0,1);
+    await h.campaign(20,{device:2,slot:1});
+    await h.db.query('UPDATE campaigns SET sim_batch_size=5 WHERE id=$1',[id(20)]);
+    await h.message(11,10); await h.message(12,20); await h.message(13,10);
+    assert.deepEqual((await h.claim()).map(m=>m.sim_subscription_id),['slot:0','slot:1']);
+    await h.report(11); await h.report(12);
+    assert.deepEqual((await h.claim()).map(m=>m.sim_subscription_id),['slot:1']);
+    await h.requeue();
+    await h.db.query('UPDATE campaigns SET device_id=NULL');
+    assert.deepEqual(await h.claim(3),[]);
+  } finally { await h.db.close(); }
+});
+
+test('dual campaign yields to dual API across calls, including retries, then resumes the exact block', async () => {
+  const h = await setup();
+  try {
+    const configure = async (n, key = 99, stream = 'orders') => {
+      await h.campaign(n, { api:true, device:2, slot:1 });
+      await h.db.query('UPDATE campaigns SET sim_batch_size=2,sim_rotation_id=$1,api_key_id=$2 WHERE id=$3',
+        [stream,id(key),id(n)]);
+      await h.message(n+1,n);
+    };
+    await h.campaign(10, {device:2, slot:0, priority:2});
+    await h.db.query('UPDATE campaigns SET sim_batch_size=2');
+    for (const n of [11,12,13]) await h.message(n,10);
+    const slots = async () => (await h.claim()).map(m=>[m.id,m.sim_subscription_id]);
+    assert.deepEqual(await slots(),[[id(11),'slot:0'],[id(12),'slot:0']]);
+    await h.report(11);
+    for(const c of [20,30,40]) await configure(c);
+    assert.equal((await h.check(12)).reason,'api_priority');
+    await h.requeue();
+    assert.deepEqual(await slots(),[[id(21),'slot:1'],[id(31),'slot:1']]);
+    assert.equal((await h.check(21)).is_api,true);
+    assert.equal((await h.check(21)).requires_dual_sim,true);
+    await h.report(21); await h.report(21);
+    await h.report(31,'failed');
+    assert.deepEqual(await slots(),[[id(31),'slot:1']]);
+    await h.report(31);
+    assert.deepEqual(await slots(),[[id(41),'slot:0']]);
+    await h.report(41);
+    await configure(50,98);
+    await configure(60,99,'other');
+    await configure(70,99,null);
+    assert.deepEqual(await slots(),[[id(51),'slot:1'],[id(61),'slot:1'],[id(71),'slot:1']]);
+    for (const n of [51,61,71]) await h.report(n);
+    assert.deepEqual(await slots(),[[id(12),'slot:0']]);
+    await h.report(12);
+    assert.deepEqual(await slots(),[[id(13),'slot:1']]);
+  } finally {await h.db.close();}
 });

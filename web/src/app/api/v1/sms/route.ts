@@ -1,3 +1,4 @@
+import { validSimPlan } from '@/lib/campaign-sim'
 import { NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { verifyApiKey } from '@/lib/api-keys'
@@ -32,7 +33,9 @@ const RATE_MAX_SMS_PER_HOUR = 1000
  *   messages  string[]           (optionnel) jusqu'a 14 variantes supplémentaires
  *   name      string             (optionnel) nom de la campagne (defaut: "API - <date>")
  *   device_id string             (optionnel) forcer un appareil precis
- *   sim_slot  number             (optionnel) slot SIM (0, 1, ...)
+ *   sim_slot  number             (optionnel) SIM fixe ou première SIM (0 ou 1)
+ *   sim_batch_size integer      (optionnel) taille des séries, nécessite device_id
+ *   sim_rotation_id string      (optionnel) partager la progression entre appels
  *   priority  number             (optionnel) priorité entre envois API : 0=normale, 1=haute, 2=urgente
  * Tous les envois API passent avant les campagnes manuelles du même appareil.
  *
@@ -52,6 +55,18 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => null)
     if (!body) {
       return NextResponse.json({ ok: false, error: 'Body JSON invalide', code: 'invalid_body' }, { status: 400 })
+    }
+
+    const simBatchSize = body.sim_batch_size ?? null
+    const simSlot = body.sim_slot ?? (simBatchSize === null ? null : 0)
+    const rotationId = body.sim_rotation_id ?? null
+    if (!validSimPlan(simSlot, simBatchSize) || (rotationId !== null && (
+      simBatchSize === null || typeof rotationId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(rotationId)
+    ))) {
+      return NextResponse.json({ ok: false, error: 'Vérifiez sim_slot, sim_batch_size et sim_rotation_id', code: 'invalid_sim_plan' }, { status: 400 })
+    }
+    if (simBatchSize !== null && (typeof body.device_id !== 'string' || !body.device_id.trim())) {
+      return NextResponse.json({ ok: false, error: 'Indiquez device_id pour alterner les deux SIM', code: 'sim_device_required' }, { status: 400 })
     }
 
     const service = createServiceClient()
@@ -214,7 +229,6 @@ export async function POST(req: Request) {
       deviceId = dev.id
     }
 
-    const simSlot = typeof body.sim_slot === 'number' ? body.sim_slot : null
     const priority = typeof body.priority === 'number' ? body.priority : 0
     const campaignName =
       typeof body.name === 'string' && body.name.trim()
@@ -231,6 +245,8 @@ export async function POST(req: Request) {
         device_id: deviceId,
         api_key_id: identity.keyId,
         sim_slot_index: simSlot,
+        sim_batch_size: simBatchSize,
+        sim_rotation_id: rotationId,
         priority,
         status: 'running',
         created_by: identity.userId,
@@ -271,6 +287,9 @@ export async function POST(req: Request) {
     return NextResponse.json({
       ok: true,
       campaign_id: campaign.id,
+      sim_slot: simSlot,
+      sim_batch_size: simBatchSize,
+      sim_rotation_id: rotationId,
       total: recipients.length,
       skipped_optout: skippedOptout,
       invalid: invalidCount,
@@ -313,7 +332,7 @@ export async function GET(req: Request) {
     const service = createServiceClient()
     let query = service
       .from('messages')
-      .select('id, campaign_id, to_phone_e164, body_final, status, try_count, last_error, created_at, sent_at', { count: 'exact' })
+      .select('id, campaign_id, to_phone_e164, body_final, status, try_count, last_error, sim_subscription_id, created_at, sent_at', { count: 'exact' })
       .eq('org_id', identity.orgId)
       .order('created_at', { ascending: false })
       .range(from, from + limit - 1)

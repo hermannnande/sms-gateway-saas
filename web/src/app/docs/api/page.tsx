@@ -221,10 +221,39 @@ export default function ApiDocsPage() {
                 ['messages', 'string[]', 'non', 'Jusqu’à 14 textes supplémentaires (15 au total), répartis par rotation aléatoire équilibrée sans répétition consécutive'],
                 ['name', 'string', 'non', 'Nom de la campagne creee (defaut: "API - date")'],
                 ['device_id', 'string', 'non', "Forcer l'envoi via un appareil precis (voir GET /devices)"],
-                ['sim_slot', 'number', 'non', 'Slot SIM a utiliser (0 ou 1) sur un appareil double SIM'],
+                ['sim_slot', 'number', 'non', '0 pour SIM 1, 1 pour SIM 2. Carte fixe ou première carte en alternance. Sans réglage, le téléphone choisit par défaut.'],
+                ['sim_batch_size', 'integer', 'non', 'De 1 à 1 000 000 messages envoyés avant chaque permutation. Nécessite device_id. La SIM 1 commence par défaut.'],
+                ['sim_rotation_id', 'string', 'non', 'Avec sim_batch_size, compteur partagé entre requêtes. De 1 à 64 caractères parmi A–Z, a–z, 0–9, tiret et tiret bas.'],
                 ['priority', 'number', 'non', 'Priorité entre envois API : 0 = normale (défaut), 1 = haute, 2 = urgente. Tous passent avant les campagnes.'],
               ]}
             />
+
+            <h3 className="text-base font-semibold mt-6">Alterner entre deux SIM</h3>
+            <p className="text-muted-foreground text-sm mt-2">
+              Choisissez le téléphone avec GET /api/v1/devices. Sur Android 1.3.33 ou plus récent,
+              l’envoi attend que les deux cartes soient actives. Un SMS long compte une fois.
+              Les échecs et les numéros STOP ne font pas avancer le compteur.
+            </p>
+            <Code title="POST /api/v1/sms · Changer de SIM tous les deux messages">{`{
+  "device_id": "UUID_DU_TELEPHONE",
+  "to": ["+2250707000000", "+2250707000001", "+2250707000002"],
+  "message": "Votre commande est prête.",
+  "sim_slot": 0,
+  "sim_batch_size": 2,
+  "sim_rotation_id": "commandes"
+}`}</Code>
+            <p className="text-muted-foreground text-sm mt-2">
+              Au premier appel, les deux premiers envois utilisent la SIM 1 et le troisième la SIM 2.
+              Réutilisez le même <code>sim_rotation_id</code> avec la même clé API, le même téléphone,
+              la même SIM de départ et le même seuil pour continuer la série, même à raison d’un SMS par appel.
+              Sans cet identifiant, chaque requête démarre une nouvelle série. La campagne manuelle
+              reprend sa propre série une fois la file API terminée.
+            </p>
+            <p className="text-muted-foreground text-sm mt-2">
+              GET /api/v1/campaigns indique sim_slot_index, sim_batch_size et sim_rotation_id.
+              GET /api/v1/sms et le détail du SMS indiquent la carte attribuée dans
+              <code> sim_subscription_id</code> (slot:0 ou slot:1) après réservation.
+            </p>
 
             <Code title="Envoi simple (cURL)">{`curl -X POST ${BASE_URL}/sms \\
   -H "Authorization: Bearer sk_live_votre_clef" \\
@@ -428,6 +457,8 @@ export default function ApiDocsPage() {
                 ['401 invalid_api_key', '-', '-', 'Clef API manquante, invalide ou revoquee'],
                 ['400 missing_to', '-', '-', 'Parametre "to" absent'],
                 ['400 missing_message', '-', '-', 'Parametre "message" absent'],
+                ['400 invalid_sim_plan', '-', '-', 'Carte, seuil ou identifiant de rotation incorrect'],
+                ['400 sim_device_required', '-', '-', 'Un téléphone est requis en mode double SIM'],
                 ['400 too_many_recipients', '-', '-', 'Plus de 1 000 destinataires dans une requete'],
                 ['400 no_valid_recipient', '-', '-', 'Aucun numero valide apres normalisation'],
                 ['400 all_opted_out', '-', '-', 'Tous les destinataires sont dans la liste noire'],

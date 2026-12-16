@@ -24,7 +24,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
     const { data: campaign, error } = await service
       .from('campaigns')
-      .select('id, name, status, priority, total_count, sent_count, sim_slot_index, device_id, created_at')
+      .select('id, name, status, priority, total_count, sent_count, sim_slot_index, sim_batch_size, sim_rotation_id, device_id, created_at')
       .eq('id', id)
       .eq('org_id', identity.orgId)
       .maybeSingle()

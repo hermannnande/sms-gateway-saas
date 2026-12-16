@@ -17,6 +17,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:smsgateway_flutter/config.dart';
+import 'package:smsgateway_flutter/campaign_sim_picker.dart';
 import 'package:smsgateway_flutter/models/inbox_message.dart';
 import 'package:smsgateway_flutter/models/message.dart';
 import 'package:smsgateway_flutter/models/campaign_progress.dart';
@@ -3678,7 +3679,7 @@ class _CampaignsSectionState extends ConsumerState<_CampaignsSection> {
   final List<TextEditingController> _extraMessageCtrls = [];
   final _contactsCtrl = TextEditingController();
   int _priority = 0;
-  int? _simSlot;
+  CampaignSimPlan _simPlan = const CampaignSimPlan();
   List<Map<String, dynamic>> _templates = [];
   bool _importingFile = false;
   int _importedCount = 0;
@@ -3927,6 +3928,11 @@ class _CampaignsSectionState extends ConsumerState<_CampaignsSection> {
 
     setState(() => _creating = true);
     try {
+      final plan = _simPlan;
+      if (plan.slot != null) {
+        final error = plan.error(await ref.read(smsSenderProvider).getSimCards());
+        if (error != null) throw Exception(error);
+      }
       final archiveIds = <String>[];
       for (final file in _sourceFiles) {
         final path = file.path!;
@@ -3945,7 +3951,8 @@ class _CampaignsSectionState extends ConsumerState<_CampaignsSection> {
         message: message,
         contacts: contacts,
         extraMessages: extraMessages,
-        simSlotIndex: _simSlot,
+        simSlotIndex: plan.slot,
+        simBatchSize: plan.batchSize,
         priority: _priority,
         importFileIds: archiveIds.toSet().toList(),
       );
@@ -3959,7 +3966,7 @@ class _CampaignsSectionState extends ConsumerState<_CampaignsSection> {
       _sourceFiles.clear();
       _sourceArchiveIds.clear();
       _sourceCounts.clear();
-      setState(() { _showCreate = false; _creating = false; _priority = 0; _simSlot = null; });
+      setState(() { _showCreate = false; _creating = false; _priority = 0; _simPlan = const CampaignSimPlan(); });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Campagne lancee avec succes !'), backgroundColor: Color(0xFF16A34A)),
       );
@@ -4100,6 +4107,7 @@ class _CampaignsSectionState extends ConsumerState<_CampaignsSection> {
           child: FilledButton.icon(
             onPressed: () {
               _loadTemplates();
+              widget.notifier.refreshSimCards();
               setState(() => _showCreate = true);
             },
             icon: const Icon(Icons.add_rounded),
@@ -4174,6 +4182,8 @@ class _CampaignsSectionState extends ConsumerState<_CampaignsSection> {
                       ],
                     ),
                     const SizedBox(height: 10),
+                    Text(CampaignSimPlan.fromCampaign(c).label, style: Theme.of(context).textTheme.bodySmall),
+                    const SizedBox(height: 6),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(4),
                       child: LinearProgressIndicator(
@@ -4382,6 +4392,7 @@ class _CampaignsSectionState extends ConsumerState<_CampaignsSection> {
         // Contacts
         TextField(
           controller: _contactsCtrl,
+          onChanged: (_) => setState(() {}),
           maxLines: 5,
           decoration: InputDecoration(
             labelText: 'Numeros de telephone',
@@ -4486,26 +4497,17 @@ class _CampaignsSectionState extends ConsumerState<_CampaignsSection> {
         ),
         const SizedBox(height: 14),
 
-        // SIM selector
-        if (sims.isNotEmpty) ...[
-          DropdownButtonFormField<int?>(
-            value: _simSlot,
-            decoration: InputDecoration(
-              labelText: 'Carte SIM',
-              prefixIcon: const Icon(Icons.sim_card_rounded),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-            ),
-            items: [
-              const DropdownMenuItem(value: null, child: Text('Automatique')),
-              ...sims.map((s) => DropdownMenuItem(
-                value: s.simSlotIndex,
-                child: Text(s.label()),
-              )),
-            ],
-            onChanged: (v) => setState(() => _simSlot = v),
+        AbsorbPointer(
+          absorbing: _creating,
+          child: CampaignSimPicker(
+            plan: _simPlan,
+            sims: sims,
+            contacts: _contactsCtrl.text.split(RegExp(r'[\n,;]+')).map((s) => s.trim()).where((s) => s.isNotEmpty).toSet().length,
+            onChange: (value) => setState(() => _simPlan = value),
+            refresh: () => widget.notifier.refreshSimCards(silent: false),
           ),
-          const SizedBox(height: 14),
-        ],
+        ),
+        const SizedBox(height: 14),
 
         // Priority
         Row(
@@ -4537,7 +4539,7 @@ class _CampaignsSectionState extends ConsumerState<_CampaignsSection> {
           width: double.infinity,
           height: 54,
           child: FilledButton.icon(
-            onPressed: _creating ? null : _createCampaign,
+            onPressed: _creating || _simPlan.error(sims) != null ? null : _createCampaign,
             icon: Icon(_creating ? Icons.hourglass_empty_rounded : Icons.send_rounded),
             label: Text(
               _creating ? 'Lancement...' : 'Lancer la campagne',
@@ -4691,12 +4693,9 @@ class _CampaignsSectionState extends ConsumerState<_CampaignsSection> {
               const SizedBox(width: 8),
               const Text('Priorite: ', style: TextStyle(fontWeight: FontWeight.w500)),
               Text(_priorityLabel(c['priority']), style: const TextStyle(fontWeight: FontWeight.w600)),
-              const Spacer(),
-              if (c['sim_slot_index'] != null) ...[
-                const Icon(Icons.sim_card_rounded, size: 18, color: Colors.grey),
-                const SizedBox(width: 4),
-                Text('SIM ${(c['sim_slot_index'] as int) + 1}', style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
-              ],
+              const SizedBox(width: 12),
+              Expanded(child: Text(CampaignSimPlan.fromCampaign(c).label,
+                textAlign: TextAlign.end, style: TextStyle(color: Colors.grey.shade600, fontSize: 13))),
             ],
           ),
         ),

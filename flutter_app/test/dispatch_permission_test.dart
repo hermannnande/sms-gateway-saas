@@ -2,6 +2,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:smsgateway_flutter/services/dispatch_permission.dart';
 
 void main() {
+  test('Dual SIM waits for both slots and preserves API priority', () async {
+    String? reason;
+    Future<bool> attempt(Set<int> slots, {bool api = false}) =>
+        DispatchPermission.check(deviceToken: 'phone-a', messageId: 'sms',
+          activeSlots: slots,
+          post: (_) async => {'allowed': !api, 'requires_dual_sim': true, 'reason': 'api_priority'},
+          onDeferred: (r) async { reason = r; });
+    expect(await attempt({0}), false);
+    expect(reason, 'missing_sim');
+    expect(await attempt({1}, api: true), false);
+    expect(reason, 'api_priority');
+    expect(await attempt({1, 0}), true);
+  });
   test('each cached campaign SMS is rechecked; API defers and campaign resumes', () async {
     var apiPending = false;
     var sent = 0;

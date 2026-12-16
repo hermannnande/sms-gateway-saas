@@ -1,5 +1,7 @@
 'use client'
 
+import { simLabel, messageSimLabel } from '@/lib/campaign-sim'
+
 import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { campaignStats, deliveryLabel, type CampaignStats } from '@/lib/campaign-stats'
@@ -12,6 +14,7 @@ type Campaign = {
   total_count?: number
   sent_count?: number
   sim_slot_index?: number | null
+  sim_batch_size?: number | null
   device_id?: string | null
   devices?: { name: string } | null
   priority?: number
@@ -203,11 +206,7 @@ export function CampaignDetails({
             </span>
             {' • '}
             SIM: <span className="font-semibold text-foreground">
-              {campaign.sim_slot_index === null || campaign.sim_slot_index === undefined
-                ? 'Auto'
-                : campaign.sim_slot_index === 0
-                  ? 'SIM 1'
-                  : 'SIM 2'}
+              {simLabel(campaign)}
             </span>
             {' • '}
             Priorité: <PrioritySelector
@@ -410,7 +409,7 @@ export function CampaignDetails({
                         {m.delivered_at && <span className="block text-xs text-muted-foreground">Confirmé le {new Date(m.delivered_at).toLocaleString('fr-FR')}</span>}
                       </td>
                       <td className="px-4 py-3">{m.try_count ?? 0}</td>
-                      <td className="px-4 py-3">{m.sim_subscription_id ?? '—'}</td>
+                      <td className="px-4 py-3">{messageSimLabel(m.sim_subscription_id)}</td>
                       <td className="px-4 py-3 text-muted-foreground">{m.last_error ?? '—'}</td>
                       <td className="px-4 py-3 text-muted-foreground">
                         {new Date(m.created_at).toLocaleString('fr-FR')}
@@ -423,7 +422,7 @@ export function CampaignDetails({
           </div>
         </div>
         <p className="text-xs text-muted-foreground mt-2">
-          La SIM est remplie quand le téléphone “claim” les messages (champ <code>sim_subscription_id</code>).
+          La carte indiquée est celle attribuée au message lors de sa réservation par le téléphone.
         </p>
       </div>
 

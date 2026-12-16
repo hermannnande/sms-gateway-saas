@@ -346,12 +346,15 @@ class DeviceService {
     required List<String> contacts,
     List<String> extraMessages = const [],
     int? simSlotIndex,
+    int? simBatchSize,
     int priority = 0,
     List<String> importFileIds = const [],
   }) async {
     return await _postProxy('/api/mobile/campaigns', {
       'device_token': deviceToken,
-      'action': 'create',
+      // Older servers must reject rotation rather than launch on one SIM.
+      'action': simBatchSize == null ? 'create' : 'create_dual_sim',
+      if (simBatchSize != null) 'sim_batch_size': simBatchSize,
       'name': name,
       'message': message,
       // Variantes facultatives : tirage aléatoire par contact côté serveur.

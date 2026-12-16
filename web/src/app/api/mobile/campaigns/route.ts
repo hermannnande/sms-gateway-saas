@@ -1,3 +1,4 @@
+import { validSimPlan } from '@/lib/campaign-sim'
 import { NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { sha256Hex } from '@/lib/device-token'
@@ -129,7 +130,7 @@ export async function POST(req: Request) {
 
       let query = service
         .from('campaigns')
-        .select('id, name, status, priority, total_count, sent_count, sim_slot_index, device_id, created_at', { count: 'exact' })
+        .select('id, name, status, priority, total_count, sent_count, sim_slot_index, sim_batch_size, device_id, created_at', { count: 'exact' })
         .eq('org_id', device.org_id)
         .order('created_at', { ascending: false })
         .range(offset, offset + limit - 1)
@@ -167,7 +168,7 @@ export async function POST(req: Request) {
 
       const { data: campaign, error } = await service
         .from('campaigns')
-        .select('id, name, status, priority, total_count, sent_count, sim_slot_index, device_id, created_at')
+        .select('id, name, status, priority, total_count, sent_count, sim_slot_index, sim_batch_size, device_id, created_at')
         .eq('id', campaignId)
         .eq('org_id', device.org_id)
         .single()
@@ -188,7 +189,7 @@ export async function POST(req: Request) {
     }
 
     // ── CREATE ──
-    if (action === 'create') {
+    if (action === 'create' || action === 'create_dual_sim') {
       const name = (body?.name || '').trim()
       const messageBody = (body?.message || '').trim()
       // Variantes facultatives, nettoyées et dédupliquées avant répartition.
@@ -205,6 +206,10 @@ export async function POST(req: Request) {
       const messageVariants = normalizeMessageVariants(messageBody, rawVariants)
       const contacts: string[] = body?.contacts || []
       const simSlot = body?.sim_slot_index ?? null
+      const simBatchSize = body?.sim_batch_size ?? null
+      if (!validSimPlan(simSlot, simBatchSize) || (action === 'create_dual_sim' && simBatchSize === null)) {
+        return NextResponse.json({ ok: false, error: 'Carte SIM ou seuil de permutation invalide' }, { status: 400 })
+      }
       const priority = typeof body?.priority === 'number' ? body.priority : 0
       const importFileIds: string[] = Array.isArray(body?.import_file_ids) ? [...new Set<string>(body.import_file_ids)] : []
       if (importFileIds.length > 100 || importFileIds.some((id) => typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id))) {
@@ -280,6 +285,7 @@ export async function POST(req: Request) {
           template_id: null,
           device_id: device.id,
           sim_slot_index: simSlot,
+          sim_batch_size: simBatchSize,
           priority,
           status: 'draft',
           created_by: orgMember?.user_id || null,

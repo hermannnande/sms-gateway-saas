@@ -30,7 +30,7 @@ export async function GET(req: Request) {
     const service = createServiceClient()
     let query = service
       .from('campaigns')
-      .select('id, name, status, priority, total_count, sent_count, sim_slot_index, device_id, created_at', { count: 'exact' })
+      .select('id, name, status, priority, total_count, sent_count, sim_slot_index, sim_batch_size, sim_rotation_id, device_id, created_at', { count: 'exact' })
       .eq('org_id', identity.orgId)
       .order('created_at', { ascending: false })
       .range(from, from + limit - 1)
