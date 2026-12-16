@@ -347,13 +347,15 @@ class DeviceService {
     List<String> extraMessages = const [],
     int? simSlotIndex,
     int? simBatchSize,
+    int? simBatchMax,
     int priority = 0,
     List<String> importFileIds = const [],
   }) async {
     return await _postProxy('/api/mobile/campaigns', {
       'device_token': deviceToken,
       // Older servers must reject rotation rather than launch on one SIM.
-      'action': simBatchSize == null ? 'create' : 'create_dual_sim',
+      'action': simBatchMax != null ? 'create_random_sim' : simBatchSize == null ? 'create' : 'create_dual_sim',
+      if (simBatchMax != null) 'sim_batch_max': simBatchMax,
       if (simBatchSize != null) 'sim_batch_size': simBatchSize,
       'name': name,
       'message': message,

@@ -1,5 +1,5 @@
 {
-  "latestVersion": "1.3.33+80",
+  "latestVersion": "1.3.34+81",
   "apkUrl": "https://smsenvoie.com/app/sms-gateway.apk",
-  "notes": "• Campagnes sur une SIM ou deux SIM en alternance, avec choix de la première carte et du nombre de messages par série.\n• Aperçu de la répartition et attente automatique si une carte manque.\n• Les SMS API restent prioritaires. La campagne reprend ensuite sa série en cours, sauf pause manuelle."
+  "notes": "• Nouvelle option « Alternance aléatoire équilibrée » sur deux SIM.\n• Choisissez le minimum et le maximum de messages par série. Chaque cycle complet répartit les envois à parts égales.\n• Le mode fixe, les pauses et la priorité des SMS API restent disponibles."
 }

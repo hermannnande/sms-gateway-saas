@@ -17,6 +17,7 @@ type Campaign = {
   delivered_count?: number
   sim_slot_index?: number | null
   sim_batch_size?: number | null
+  sim_batch_max?: number | null
   device_id?: string | null
   devices?: { name: string } | null
   priority?: number

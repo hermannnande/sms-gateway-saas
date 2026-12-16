@@ -3,13 +3,38 @@ import 'package:flutter/services.dart';
 import 'package:smsgateway_flutter/services/sms_sender.dart';
 
 class CampaignSimPlan {
-  const CampaignSimPlan({this.slot, this.rotate = false, this.size = '10'});
+  const CampaignSimPlan(
+      {this.slot,
+      this.rotate = false,
+      this.size = '10',
+      this.randomize = false,
+      this.low = '3',
+      this.high = '8'});
   final int? slot;
   final bool rotate;
   final String size;
+  final bool randomize;
+  final String low;
+  final String high;
+
+  int? get batchMax => rotate && randomize ? int.tryParse(high) : null;
+
+  CampaignSimPlan changed(
+          {int? first,
+          bool? random,
+          String? fixed,
+          String? min,
+          String? max}) =>
+      CampaignSimPlan(
+          slot: first ?? slot,
+          rotate: true,
+          size: fixed ?? size,
+          randomize: random ?? randomize,
+          low: min ?? low,
+          high: max ?? high);
 
   int? get batchSize {
-    final n = int.tryParse(size);
+    final n = int.tryParse(randomize ? low : size);
     return rotate && n != null && n >= 1 && n <= 1000000 ? n : null;
   }
 
@@ -17,6 +42,14 @@ class CampaignSimPlan {
     final slots = sims.map((s) => s.simSlotIndex).toSet();
     if (rotate && (!slots.containsAll([0, 1]) || (slot != 0 && slot != 1))) {
       return 'Activez les deux SIM et vérifiez la permission Téléphone.';
+    }
+    if (rotate &&
+        randomize &&
+        (batchSize == null ||
+            batchMax == null ||
+            batchMax! <= batchSize! ||
+            batchMax! > 1000000)) {
+      return 'Le maximum doit dépasser le minimum. Entiers de 1 à 1 000 000.';
     }
     if (rotate && batchSize == null) {
       return 'Saisissez un nombre de 1 à 1 000 000.';
@@ -38,12 +71,15 @@ class CampaignSimPlan {
       ? 'SIM automatique'
       : !rotate
           ? 'SIM ${slot! + 1}'
-          : 'SIM ${slot! + 1} ⇄ SIM ${2 - slot!} · $size SMS par série';
+          : 'SIM ${slot! + 1} ⇄ SIM ${2 - slot!} · ${randomize ? '$low à $high SMS (aléatoire)' : '$size SMS par série'}';
 
   factory CampaignSimPlan.fromCampaign(Map<String, dynamic> c) =>
       CampaignSimPlan(
           slot: c['sim_slot_index'] as int?,
           rotate: c['sim_batch_size'] != null,
+          randomize: c['sim_batch_max'] != null,
+          low: '${c['sim_batch_size'] ?? 3}',
+          high: '${c['sim_batch_max'] ?? 8}',
           size: '${c['sim_batch_size'] ?? 10}');
 }
 
@@ -60,6 +96,18 @@ class CampaignSimPicker extends StatelessWidget {
   final int contacts;
   final ValueChanged<CampaignSimPlan> onChange;
   final VoidCallback refresh;
+
+  Widget _number(String label, String value,
+          CampaignSimPlan Function(String) update) =>
+      TextFormField(
+        key: ValueKey(label),
+        initialValue: value,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        decoration: InputDecoration(
+            labelText: label, border: const OutlineInputBorder()),
+        onChanged: (v) => onChange(update(v)),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -116,27 +164,38 @@ class CampaignSimPicker extends StatelessWidget {
               ButtonSegment(value: i, label: Text('SIM ${i + 1}'))
           ],
           selected: {plan.slot!},
-          onSelectionChanged: (v) => onChange(
-              CampaignSimPlan(slot: v.first, rotate: true, size: plan.size)),
+          onSelectionChanged: (v) => onChange(plan.changed(first: v.first)),
         ),
         if (dual)
           Text('${cards[0]}  /  ${cards[1]}',
               style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 14),
-        TextFormField(
-          initialValue: plan.size,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          decoration: const InputDecoration(
-              labelText: 'Messages avant permutation',
-              border: OutlineInputBorder()),
-          onChanged: (v) =>
-              onChange(CampaignSimPlan(slot: plan.slot, rotate: true, size: v)),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Alternance aléatoire équilibrée'),
+          value: plan.randomize,
+          onChanged: (v) => onChange(plan.changed(random: v)),
         ),
+        if (plan.randomize) ...[
+          Row(children: [
+            Expanded(
+                child:
+                    _number('Minimum', plan.low, (v) => plan.changed(min: v))),
+            const SizedBox(width: 12),
+            Expanded(
+                child:
+                    _number('Maximum', plan.high, (v) => plan.changed(max: v))),
+          ]),
+          const SizedBox(height: 8),
+          const Text(
+              'La longueur des séries varie entre ces deux limites. Les SIM envoient autant de messages après chaque cycle de quatre séries.'),
+        ] else
+          _number('Messages avant permutation', plan.size,
+              (v) => plan.changed(fixed: v)),
         const SizedBox(height: 8),
         const Text(
             'Chaque message envoyé compte une fois, même en plusieurs parties.'),
-        if (error == null && contacts > 0)
+        if (!plan.randomize && error == null && contacts > 0)
           Text('Estimation · ${plan.split(contacts)}',
               style: const TextStyle(fontWeight: FontWeight.w600)),
       ],

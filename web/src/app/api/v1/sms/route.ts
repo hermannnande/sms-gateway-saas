@@ -35,6 +35,7 @@ const RATE_MAX_SMS_PER_HOUR = 1000
  *   device_id string             (optionnel) forcer un appareil precis
  *   sim_slot  number             (optionnel) SIM fixe ou première SIM (0 ou 1)
  *   sim_batch_size integer      (optionnel) taille des séries, nécessite device_id
+ *   sim_batch_max integer       (optionnel) maximum pour les séries aléatoires équilibrées
  *   sim_rotation_id string      (optionnel) partager la progression entre appels
  *   priority  number             (optionnel) priorité entre envois API : 0=normale, 1=haute, 2=urgente
  * Tous les envois API passent avant les campagnes manuelles du même appareil.
@@ -58,12 +59,13 @@ export async function POST(req: Request) {
     }
 
     const simBatchSize = body.sim_batch_size ?? null
+    const simBatchMax = body.sim_batch_max ?? null
     const simSlot = body.sim_slot ?? (simBatchSize === null ? null : 0)
     const rotationId = body.sim_rotation_id ?? null
-    if (!validSimPlan(simSlot, simBatchSize) || (rotationId !== null && (
+    if (!validSimPlan(simSlot, simBatchSize, simBatchMax) || (rotationId !== null && (
       simBatchSize === null || typeof rotationId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(rotationId)
     ))) {
-      return NextResponse.json({ ok: false, error: 'Vérifiez sim_slot, sim_batch_size et sim_rotation_id', code: 'invalid_sim_plan' }, { status: 400 })
+      return NextResponse.json({ ok: false, error: 'Vérifiez sim_slot, sim_batch_size, sim_batch_max et sim_rotation_id', code: 'invalid_sim_plan' }, { status: 400 })
     }
     if (simBatchSize !== null && (typeof body.device_id !== 'string' || !body.device_id.trim())) {
       return NextResponse.json({ ok: false, error: 'Indiquez device_id pour alterner les deux SIM', code: 'sim_device_required' }, { status: 400 })
@@ -246,6 +248,7 @@ export async function POST(req: Request) {
         api_key_id: identity.keyId,
         sim_slot_index: simSlot,
         sim_batch_size: simBatchSize,
+        sim_batch_max: simBatchMax,
         sim_rotation_id: rotationId,
         priority,
         status: 'running',
@@ -289,6 +292,7 @@ export async function POST(req: Request) {
       campaign_id: campaign.id,
       sim_slot: simSlot,
       sim_batch_size: simBatchSize,
+      sim_batch_max: simBatchMax,
       sim_rotation_id: rotationId,
       total: recipients.length,
       skipped_optout: skippedOptout,

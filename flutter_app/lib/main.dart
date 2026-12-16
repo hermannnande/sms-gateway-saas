@@ -3953,6 +3953,7 @@ class _CampaignsSectionState extends ConsumerState<_CampaignsSection> {
         extraMessages: extraMessages,
         simSlotIndex: plan.slot,
         simBatchSize: plan.batchSize,
+        simBatchMax: plan.batchMax,
         priority: _priority,
         importFileIds: archiveIds.toSet().toList(),
       );

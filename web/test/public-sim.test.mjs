@@ -38,6 +38,7 @@ function harness() {
 test('API publique : mode auto, fixe, alternance et compteur partagé', async () => {
   const {campaigns,send} = harness()
   for(const body of [{},{sim_slot:1},{device_id:'phone',sim_batch_size:3},
+      {device_id:'phone',sim_batch_size:3,sim_batch_max:8,sim_rotation_id:'a'},
       {device_id:'phone',sim_slot:1,sim_batch_size:2,sim_rotation_id:'orders',to:'a'}]) {
     const response = await send(body)
     assert.equal(response.status,200)
@@ -46,6 +47,8 @@ test('API publique : mode auto, fixe, alternance et compteur partagé', async ()
     assert.equal(row.sim_slot_index,body.sim_slot ?? (body.sim_batch_size ? 0 : null))
     assert.equal(row.sim_batch_size,body.sim_batch_size ?? null)
     assert.equal(row.sim_rotation_id,body.sim_rotation_id ?? null)
+    assert.equal(row.sim_batch_max,body.sim_batch_max ?? null)
+    assert.equal(data.sim_batch_max,row.sim_batch_max)
     assert.equal(row.api_key_id,'key')
     assert.equal(data.sim_slot,row.sim_slot_index)
     assert.equal(data.sim_batch_size,row.sim_batch_size)
@@ -53,7 +56,9 @@ test('API publique : mode auto, fixe, alternance et compteur partagé', async ()
 })
 test('API publique : une erreur de routage ne crée aucun envoi', async () => {
   const {campaigns,send} = harness()
-  for(const body of [{sim_slot:2},{sim_slot:'0'},{sim_batch_size:0},{sim_rotation_id:'orders'},
+  for(const body of [{sim_batch_max:5,device_id:'phone'},
+    ...[0,3,2,3.5,'8',1000001].map(sim_batch_max=>({sim_batch_size:3,sim_batch_max,device_id:'phone'})),
+    {sim_slot:2},{sim_slot:'0'},{sim_batch_size:0},{sim_rotation_id:'orders'},
     {sim_batch_size:1,device_id:'phone',sim_rotation_id:'bad id'},{sim_batch_size:1}]) {
     assert.equal((await send(body)).status,400)
   }

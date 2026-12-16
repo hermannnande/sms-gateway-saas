@@ -223,6 +223,7 @@ export default function ApiDocsPage() {
                 ['device_id', 'string', 'non', "Forcer l'envoi via un appareil precis (voir GET /devices)"],
                 ['sim_slot', 'number', 'non', '0 pour SIM 1, 1 pour SIM 2. Carte fixe ou première carte en alternance. Sans réglage, le téléphone choisit par défaut.'],
                 ['sim_batch_size', 'integer', 'non', 'De 1 à 1 000 000 messages envoyés avant chaque permutation. Nécessite device_id. La SIM 1 commence par défaut.'],
+                ['sim_batch_max', 'integer', 'non', 'Active les séries aléatoires équilibrées. sim_batch_size devient le minimum. Maximum strictement supérieur au minimum, jusqu’à 1 000 000.'],
                 ['sim_rotation_id', 'string', 'non', 'Avec sim_batch_size, compteur partagé entre requêtes. De 1 à 64 caractères parmi A–Z, a–z, 0–9, tiret et tiret bas.'],
                 ['priority', 'number', 'non', 'Priorité entre envois API : 0 = normale (défaut), 1 = haute, 2 = urgente. Tous passent avant les campagnes.'],
               ]}
@@ -255,6 +256,15 @@ export default function ApiDocsPage() {
               <code> sim_subscription_id</code> (slot:0 ou slot:1) après réservation.
             </p>
 
+            <h3 className="text-base font-semibold mt-6">Alternance aléatoire équilibrée</h3>
+            <p className="text-muted-foreground text-sm mt-2">
+              Ajoutez <code>"sim_batch_size": 3, "sim_batch_max": 8</code> à la requête avec
+              <code> device_id</code>. Le téléphone change de carte après 3 à 8 envois confirmés.
+              Les quatre séries peuvent par exemple compter 4, 7, 7 puis 4 messages.
+              Chaque carte totalise 11 envois par cycle complet. Une interruption conserve la série.
+              Pour continuer entre appels, gardez les mêmes bornes et le même sim_rotation_id.
+              Sans sim_batch_max, le seuil reste fixe.
+            </p>
             <Code title="Envoi simple (cURL)">{`curl -X POST ${BASE_URL}/sms \\
   -H "Authorization: Bearer sk_live_votre_clef" \\
   -H "Content-Type: application/json" \\

@@ -102,6 +102,9 @@ export function NewCampaignForm({
   const [contactInputMode, setContactInputMode] = useState<ContactInputMode>('manual')
   const [manualContacts, setManualContacts] = useState('')
   const [rotateSim, setRotateSim] = useState(false)
+  const [randomSim, setRandomSim] = useState(false)
+  const [simMin, setSimMin] = useState('3')
+  const [simMax, setSimMax] = useState('8')
   const [simSize, setSimSize] = useState('10')
   const [simSlotIndex, setSimSlotIndex] = useState<number | null>(null)
   const [deviceId, setDeviceId] = useState<string>('')
@@ -274,12 +277,13 @@ export function NewCampaignForm({
     devices.length === 1 ||
     (devices.length >= 2 && deviceId.trim() !== '')
 
-  const batchSize = rotateSim ? Number(simSize) : null
-  const simReady = validSimPlan(simSlotIndex, batchSize)
+  const batchSize = rotateSim ? Number(randomSim ? simMin : simSize) : null
+  const batchMax = rotateSim && randomSim ? Number(simMax) : null
+  const simReady = validSimPlan(simSlotIndex, batchSize, batchMax)
   const simSummary = simReady
-    ? simLabel({ sim_slot_index: simSlotIndex, sim_batch_size: batchSize })
+    ? simLabel({ sim_slot_index: simSlotIndex, sim_batch_size: batchSize, sim_batch_max: batchMax })
     : 'Seuil à corriger'
-  const split = simReady && batchSize && simSlotIndex !== null
+  const split = simReady && !randomSim && batchSize && simSlotIndex !== null
     ? simSplit(totalContactsToSend, simSlotIndex, batchSize) : null
 
   const canSubmit =
@@ -414,6 +418,7 @@ export function NewCampaignForm({
           device_id: resolvedDeviceId,
           sim_slot_index: simSlotIndex,
           sim_batch_size: batchSize,
+          sim_batch_max: batchMax,
           priority,
           status: 'draft',
           created_by: userData.user.id,
@@ -762,6 +767,12 @@ export function NewCampaignForm({
           </select>
           {rotateSim && (
             <div className="rounded-xl border border-border p-4 space-y-4">
+              <label className="flex items-center gap-3 cursor-pointer text-sm font-semibold">
+                <input type="checkbox" role="switch" checked={randomSim}
+                  onChange={e => setRandomSim(e.target.checked)}
+                  className="h-5 w-5 accent-primary" />
+                Alternance aléatoire équilibrée
+              </label>
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="text-sm font-medium">Commencer par
                   <select className="mt-1 w-full rounded-lg border border-border bg-background p-2.5"
@@ -770,17 +781,35 @@ export function NewCampaignForm({
                     <option value="1">SIM 2</option>
                   </select>
                 </label>
-                <label className="text-sm font-medium">Messages avant permutation
+                {randomSim ? (
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="text-sm font-medium">Minimum
+                      <input required type="number" min={1} max={999999} step={1}
+                        value={simMin} onChange={e => setSimMin(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-border bg-background p-2.5" />
+                    </label>
+                    <label className="text-sm font-medium">Maximum
+                      <input required type="number" min={Number(simMin) + 1} max={1000000} step={1}
+                        value={simMax} onChange={e => setSimMax(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-border bg-background p-2.5" />
+                    </label>
+                  </div>
+                ) : <label className="text-sm font-medium">Messages avant permutation
                   <input required type="number" min={1} max={1000000} step={1}
                     value={simSize} onChange={e => setSimSize(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-border bg-background p-2.5" />
-                </label>
+                </label>}
               </div>
               {!simReady ? (
-                <p role="alert" className="text-sm text-red-600">Saisissez un entier de 1 à 1 000 000.</p>
+                <p role="alert" className="text-sm text-red-600">{randomSim ? 'Saisissez deux entiers de 1 à 1 000 000. Le maximum doit dépasser le minimum.' : 'Saisissez un entier de 1 à 1 000 000.'}</p>
               ) : (
                 <div aria-live="polite" className="space-y-2 text-sm">
                   <p>{simSummary}</p>
+                  {randomSim && <p className="text-muted-foreground">
+                    La longueur de chaque série varie. Après quatre séries complètes,
+                    chaque carte aura envoyé {Number(simMin) + Number(simMax)} messages.
+                    Une pause conserve la série en cours.
+                  </p>}
                   {split && totalContactsToSend > 0 && <>
                     <div className="h-2 flex rounded-full overflow-hidden" aria-hidden="true">
                       <div className="bg-blue-600" style={{width: `${split[0] * 100 / totalContactsToSend}%`}} />

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 const { PGlite } = await import(process.env.PGLITE_MODULE || '@electric-sql/pglite');
 const migration = await readFile(new URL('../migrations/20261014120000_api_sms_priority.sql', import.meta.url), 'utf8');
 const rotation = await readFile(new URL('../migrations/20261216000000_campaign_sim_rotation.sql', import.meta.url), 'utf8');
+const balanced = await readFile(new URL('../migrations/20261216120000_balanced_sim_rotation.sql', import.meta.url), 'utf8');
 const reports = await readFile(new URL('../migrations/20260913000000_atomic_message_status.sql', import.meta.url), 'utf8');
 const finalize = await readFile(new URL('../migrations/20260511000001_finalize_campaign_function.sql', import.meta.url), 'utf8');
 const id = n => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
@@ -32,6 +33,8 @@ async function setup() {
   await db.exec(migration);
   await db.exec(rotation);
   await db.exec(rotation);
+  await db.exec(balanced);
+  await db.exec(balanced);
   const campaign = async (n, { api = false, device = null, priority = 0, status = 'running', org = 1, slot = null } = {}) => {
     await db.query('INSERT INTO campaigns(id,org_id,api_key_id,device_id,priority,status,sim_slot_index) VALUES($1,$2,$3,$4,$5,$6,$7)',
       [id(n), id(org), api ? id(99) : null, device ? id(device) : null, priority, status, slot]);
@@ -237,4 +240,67 @@ test('dual campaign yields to dual API across calls, including retries, then res
     await h.report(12);
     assert.deepEqual(await slots(),[[id(13),'slot:1']]);
   } finally {await h.db.close();}
+});
+
+test('balanced random routing uses the same boundaries after a retry or API interruption', async () => {
+  const h = await setup();
+  try {
+    await h.campaign(10,{slot:1,device:2});
+    for (const max of [0,2,3,1000001]) {
+      await assert.rejects(h.db.query('UPDATE campaigns SET sim_batch_size=3,sim_batch_max=$1',[max]));
+    }
+    await h.db.exec('UPDATE campaigns SET sim_batch_size=3,sim_batch_max=8');
+    for (let i=100;i<144;i++) await h.message(i,10);
+    const sizes = [];
+    for(let block=0;block<8;block++) {
+      let rows = await h.claim();
+      const size=rows.length;
+      assert.ok(size>=3 && size<=8);
+      sizes.push(size);
+      assert.ok(rows.every(m=>m.sim_subscription_id==='slot:'+(1-block%2)));
+      if(block===0) {
+        await h.report(100,'failed');
+        await h.requeue();
+        assert.deepEqual(await h.claim(),rows);
+        await h.report(100);
+        await h.campaign(20,{api:true,device:2});
+        await h.message(21,20);
+        assert.equal((await h.check(101)).reason,'api_priority');
+        await h.requeue();
+        assert.deepEqual((await h.claim()).map(m=>m.id),[id(21)]);
+        await h.report(21);
+        rows=rows.slice(1);
+        assert.deepEqual(await h.claim(),rows);
+      }
+      for (const m of rows) await h.report(Number(m.id.slice(-12)));
+      if (block%4===3) {
+        assert.equal(sizes[block-3]+sizes[block-1],11);
+        assert.equal(sizes[block-2]+sizes[block],11);
+      }
+    }
+    assert.ok(new Set(sizes).size>1);
+    assert.deepEqual(await h.claim(),[]);
+  } finally { await h.db.close(); }
+});
+
+test('API random series persist across single calls, separate from fixed series',async()=>{
+  const h=await setup();
+  try {
+    const run=async (c,max)=>{
+      await h.campaign(c,{api:true,device:2,slot:0});
+      await h.db.query("UPDATE campaigns SET sim_batch_size=1,sim_batch_max=$1,sim_rotation_id='x' WHERE id=$2",[max,id(c)]);
+      await h.message(c+1,c);
+      const [m]=await h.claim();
+      await h.report(c+1);
+      return m.sim_subscription_id;
+    };
+    assert.equal(await run(10,null),'slot:0');
+    const slots=[];
+    for(let i=0;i<10;i++) slots.push(await run(20+i*2,4));
+    assert.equal(slots[0],'slot:0');
+    assert.equal(slots.filter(s=>s==='slot:0').length,5);
+    assert.equal(slots.filter(s=>s==='slot:1').length,5);
+    assert.equal(await run(50,null),'slot:1');
+    assert.equal(await run(60,3),'slot:0');
+  } finally { await h.db.close(); }
 });

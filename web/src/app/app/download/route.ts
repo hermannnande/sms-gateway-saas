@@ -4,7 +4,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-const APK_VERSION = '1.3.33-80'
+const APK_VERSION = '1.3.34-81'
 
 export async function GET(req: Request) {
   const url = new URL(req.url)
